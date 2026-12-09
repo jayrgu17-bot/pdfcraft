@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>PdfCraft</title>
+    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <!-- Recognises text off the page's thread (crates/ui-egui/src/workflows/ocr_web.rs). -->
+    <link data-trunk rel="rust" href="../pdfcraft-ocr-worker/Cargo.toml" data-type="worker" data-loader-shim data-bindgen-target="web" data-wasm-opt="3" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #f1f1f3;
+        overscroll-behavior: none;
+      }
+      canvas#pdfcraft {
+        width: 100%;
+        height: 100%;
+        display: block;
+        outline: none;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      @media (prefers-color-scheme: dark) { html, body { background: #19191c; } }
+
+      /* Edge-collapsible ribbon chevron tab */
+      #mobile-ribbon-toggle {
+        position: fixed;
+        right: env(safe-area-inset-right, 0px);
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 9999;
+        width: 24px;
+        height: 52px;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        border-right: none;
+        border-radius: 10px 0 0 10px;
+        background: rgba(32, 33, 36, 0.72);
+        color: #fff;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        backdrop-filter: blur(6px);
+        touch-action: manipulation;
+      }
+
+      /* Floating virtual Tab / Enter keys for mobile keyboards */
+      #mobile-nav-keys {
+        position: fixed;
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+        z-index: 9999;
+        display: none;
+        gap: 8px;
+      }
+      #mobile-nav-keys.visible {
+        display: flex;
+      }
+      .mobile-key-btn {
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid rgba(128, 128, 128, 0.4);
+        background: rgba(32, 33, 36, 0.85);
+        color: #fff;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        touch-action: manipulation;
+        user-select: none;
+      }
+      .mobile-key-btn:active {
+        background: rgba(59, 130, 246, 0.9);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="pdfcraft"></canvas>
+
+    <button id="mobile-ribbon-toggle" aria-label="Toggle compact ribbon" title="Toggle compact ribbon">‹</button>
+    <div id="mobile-nav-keys" aria-label="Virtual navigation keys">
+      <button type="button" class="mobile-key-btn" data-key="Tab" data-code="Tab" data-keycode="9">Tab</button>
+      <button type="button" class="mobile-key-btn" data-key="Enter" data-code="Enter" data-keycode="13">Enter</button>
+    </div>
+
+    <script>
+      (function () {
+        const canvas = document.getElementById('pdfcraft');
+        const navKeys = document.getElementById('mobile-nav-keys');
+        const ribbonToggle = document.getElementById('mobile-ribbon-toggle');
+
+        // 1. Dynamic canvas sizing & soft keyboard detection via visualViewport
+        let baseHeight = window.innerHeight;
+        function syncViewport() {
+          const vv = window.visualViewport;
+          const height = vv ? vv.height : window.innerHeight;
+          const keyboardOpen = (baseHeight - height) > 150;
+          if (canvas) {
+            canvas.style.height = height + 'px';
+            window.dispatchEvent(new Event('resize'));
+          }
+          if (navKeys) {
+            navKeys.classList.toggle('visible', keyboardOpen);
+          }
+          if (window.AndroidInterface && typeof window.AndroidInterface.onKeyboardStateChanged === 'function') {
+            try {
+              window.AndroidInterface.onKeyboardStateChanged(keyboardOpen, Math.round(Math.max(0, baseHeight - height)));
+            } catch (_) {}
+          }
+        }
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', syncViewport);
+        }
+        window.addEventListener('resize', function () {
+          if (!window.visualViewport || window.visualViewport.height >= baseHeight) {
+            baseHeight = Math.max(baseHeight, window.innerHeight);
+          }
+        });
+
+        // 2. Dispatch synthetic Tab / Enter key events into egui canvas
+        function dispatchCanvasKey(key, code, keyCode) {
+          if (!canvas) return;
+          canvas.focus();
+          const opts = { key: key, code: code, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true };
+          canvas.dispatchEvent(new KeyboardEvent('keydown', opts));
+          canvas.dispatchEvent(new KeyboardEvent('keyup', opts));
+        }
+        if (navKeys) {
+          navKeys.addEventListener('pointerdown', function (e) {
+            const btn = e.target.closest('.mobile-key-btn');
+            if (!btn) return;
+            e.preventDefault();
+            dispatchCanvasKey(btn.dataset.key, btn.dataset.code, Number(btn.dataset.keycode));
+          });
+        }
+
+        // 3. Edge-collapsible ribbon toggle
+        let compactRibbon = false;
+        if (ribbonToggle) {
+          ribbonToggle.addEventListener('click', function () {
+            compactRibbon = !compactRibbon;
+            ribbonToggle.textContent = compactRibbon ? '›' : '‹';
+            document.body.classList.toggle('compact-ribbon', compactRibbon);
+            window.dispatchEvent(new CustomEvent('pdfcraft:toggle-ribbon', { detail: { compact: compactRibbon } }));
+          });
+        }
+
+        // 4. AndroidBridge helpers for native Open / Save As
+        window.AndroidBridge = {
+          isAvailable: function () {
+            return Boolean(window.AndroidInterface);
+          },
+          openFile: function (acceptMime) {
+            if (window.AndroidInterface && window.AndroidInterface.openFilePicker) {
+              window.AndroidInterface.openFilePicker(acceptMime || 'application/pdf');
+              return true;
+            }
+            return false;
+          },
+          saveFile: function (filename, base64Data, mimeType) {
+            if (window.AndroidInterface && window.AndroidInterface.saveFile) {
+              window.AndroidInterface.saveFile(filename || 'document.pdf', base64Data || '', mimeType || 'application/pdf');
+              return true;
+            }
+            return false;
+          }
+        };
+      })();
+    </script>
+  </body>
+</html>
