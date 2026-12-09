@@ -27,7 +27,7 @@ jobs:
 
       - name: Build pdfcraft-web WASM bundle
         working-directory: apps/pdfcraft-web
-        run: trunk build --release --public-url ./
+        run: trunk build --release --locked --public-url ./
 
       - name: Copy WASM and web assets into Android assets
         run: |
