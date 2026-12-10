@@ -20,6 +20,9 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
       - name: Install Trunk and wasm-bindgen-cli
         run: |
           cargo install trunk --locked
@@ -39,9 +42,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Build unsigned release APK with Gradle
         working-directory: android-app
