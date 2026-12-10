@@ -32,7 +32,7 @@ jobs:
       - name: Copy WASM and web assets into Android assets
         run: |
           mkdir -p android-app/app/src/main/assets
-          cp -r apps/pdfcraft-web/dist/* android-app/app/src/main/assets/
+          cp -r dist/web/* android-app/app/src/main/assets/
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
