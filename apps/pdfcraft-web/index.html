@@ -134,48 +134,108 @@
           }
         });
 
-        // 2. Touch-to-wheel bridge so every egui ScrollArea (sidebar, canvas, panels, dialogs) scrolls smoothly
+        // 2. Touch-to-wheel bridge with axis-locking & momentum so every egui ScrollArea scrolls smoothly
         if (canvas) {
           let lastTouchX = null;
           let lastTouchY = null;
+          let lastTime = 0;
+          let vx = 0;
+          let vy = 0;
           let isScrolling = false;
+          let lockAxis = null; // 'x' or 'y'
+          let momentumRaf = null;
+          let lastClientX = 0;
+          let lastClientY = 0;
+
+          function stopMomentum() {
+            if (momentumRaf !== null) {
+              cancelAnimationFrame(momentumRaf);
+              momentumRaf = null;
+            }
+          }
+
+          function emitWheel(dx, dy, clientX, clientY) {
+            canvas.dispatchEvent(new WheelEvent('wheel', {
+              deltaX: dx,
+              deltaY: dy,
+              deltaMode: 0,
+              clientX: clientX,
+              clientY: clientY,
+              bubbles: true,
+              cancelable: true
+            }));
+          }
 
           canvas.addEventListener('touchstart', function (e) {
+            stopMomentum();
             if (e.touches.length === 1) {
               lastTouchX = e.touches[0].clientX;
               lastTouchY = e.touches[0].clientY;
+              lastClientX = lastTouchX;
+              lastClientY = lastTouchY;
+              lastTime = performance.now();
+              vx = 0;
+              vy = 0;
               isScrolling = false;
+              lockAxis = null;
             } else {
               lastTouchX = null;
               lastTouchY = null;
               isScrolling = false;
+              lockAxis = null;
             }
           }, { passive: true });
 
           canvas.addEventListener('touchmove', function (e) {
             if (e.touches.length !== 1 || lastTouchX === null || lastTouchY === null) return;
             const touch = e.touches[0];
-            const dx = lastTouchX - touch.clientX;
-            const dy = lastTouchY - touch.clientY;
+            const now = performance.now();
+            const dt = Math.max(1, now - lastTime);
+            let dx = lastTouchX - touch.clientX;
+            let dy = lastTouchY - touch.clientY;
+
             if (!isScrolling && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-            isScrolling = true;
+            if (!isScrolling) {
+              isScrolling = true;
+              lockAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+            }
+            if (lockAxis === 'x') dy = 0;
+            else if (lockAxis === 'y') dx = 0;
+
+            const scaledDx = dx * 1.35;
+            const scaledDy = dy * 1.35;
+            vx = (scaledDx / dt) * 16;
+            vy = (scaledDy / dt) * 16;
+
             lastTouchX = touch.clientX;
             lastTouchY = touch.clientY;
-            canvas.dispatchEvent(new WheelEvent('wheel', {
-              deltaX: dx,
-              deltaY: dy,
-              deltaMode: 0,
-              clientX: touch.clientX,
-              clientY: touch.clientY,
-              bubbles: true,
-              cancelable: true
-            }));
+            lastClientX = touch.clientX;
+            lastClientY = touch.clientY;
+            lastTime = now;
+
+            emitWheel(scaledDx, scaledDy, touch.clientX, touch.clientY);
           }, { passive: true });
 
           canvas.addEventListener('touchend', function () {
+            const shouldCoast = isScrolling && (Math.abs(vx) > 0.8 || Math.abs(vy) > 0.8);
             lastTouchX = null;
             lastTouchY = null;
             isScrolling = false;
+            lockAxis = null;
+
+            if (shouldCoast) {
+              function step() {
+                vx *= 0.92;
+                vy *= 0.92;
+                if (Math.abs(vx) < 0.4 && Math.abs(vy) < 0.4) {
+                  momentumRaf = null;
+                  return;
+                }
+                emitWheel(vx, vy, lastClientX, lastClientY);
+                momentumRaf = requestAnimationFrame(step);
+              }
+              momentumRaf = requestAnimationFrame(step);
+            }
           }, { passive: true });
         }
 
