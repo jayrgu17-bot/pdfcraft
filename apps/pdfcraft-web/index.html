@@ -52,29 +52,33 @@
         touch-action: manipulation;
       }
 
-      /* Floating virtual Tab / Enter keys for mobile keyboards */
+      /* Floating virtual Tab / Enter / Quick-Action keys */
       #mobile-nav-keys {
         position: fixed;
-        right: calc(12px + env(safe-area-inset-right, 0px));
-        bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+        right: calc(32px + env(safe-area-inset-right, 0px));
+        bottom: calc(20px + env(safe-area-inset-bottom, 0px));
         z-index: 9999;
         display: none;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 80vw;
+        justify-content: flex-end;
       }
       #mobile-nav-keys.visible {
         display: flex;
       }
       .mobile-key-btn {
-        padding: 8px 14px;
+        padding: 8px 12px;
         border-radius: 8px;
-        border: 1px solid rgba(128, 128, 128, 0.4);
-        background: rgba(32, 33, 36, 0.85);
+        border: 1px solid rgba(128, 128, 128, 0.45);
+        background: rgba(32, 33, 36, 0.88);
         color: #fff;
         font-family: system-ui, -apple-system, sans-serif;
         font-size: 13px;
         font-weight: 600;
         touch-action: manipulation;
         user-select: none;
+        backdrop-filter: blur(6px);
       }
       .mobile-key-btn:active {
         background: rgba(59, 130, 246, 0.9);
@@ -84,10 +88,14 @@
   <body>
     <canvas id="pdfcraft"></canvas>
 
-    <button id="mobile-ribbon-toggle" aria-label="Toggle compact ribbon" title="Toggle compact ribbon">‹</button>
-    <div id="mobile-nav-keys" aria-label="Virtual navigation keys">
+    <button id="mobile-ribbon-toggle" aria-label="Toggle floating menu" title="Toggle floating menu">‹</button>
+    <div id="mobile-nav-keys" aria-label="Floating quick actions">
       <button type="button" class="mobile-key-btn" data-key="Tab" data-code="Tab" data-keycode="9">Tab</button>
       <button type="button" class="mobile-key-btn" data-key="Enter" data-code="Enter" data-keycode="13">Enter</button>
+      <button type="button" class="mobile-key-btn" data-key="Escape" data-code="Escape" data-keycode="27">Esc</button>
+      <button type="button" class="mobile-key-btn" data-key="z" data-code="KeyZ" data-keycode="90" data-ctrl="1">Undo</button>
+      <button type="button" class="mobile-key-btn" data-key="=" data-code="Equal" data-keycode="187" data-ctrl="1">Zoom+</button>
+      <button type="button" class="mobile-key-btn" data-key="-" data-code="Minus" data-keycode="189" data-ctrl="1">Zoom-</button>
     </div>
 
     <script>
@@ -95,6 +103,7 @@
         const canvas = document.getElementById('pdfcraft');
         const navKeys = document.getElementById('mobile-nav-keys');
         const ribbonToggle = document.getElementById('mobile-ribbon-toggle');
+        let menuPinnedOpen = false;
 
         // 1. Dynamic canvas sizing & soft keyboard detection via visualViewport
         let baseHeight = window.innerHeight;
@@ -104,10 +113,11 @@
           const keyboardOpen = (baseHeight - height) > 150;
           if (canvas) {
             canvas.style.height = height + 'px';
+            window.scrollTo(0, 0);
             window.dispatchEvent(new Event('resize'));
           }
           if (navKeys) {
-            navKeys.classList.toggle('visible', keyboardOpen);
+            navKeys.classList.toggle('visible', keyboardOpen || menuPinnedOpen);
           }
           if (window.AndroidInterface && typeof window.AndroidInterface.onKeyboardStateChanged === 'function') {
             try {
@@ -124,11 +134,64 @@
           }
         });
 
-        // 2. Dispatch synthetic Tab / Enter key events into egui canvas
-        function dispatchCanvasKey(key, code, keyCode) {
+        // 2. Touch-to-wheel bridge so every egui ScrollArea (sidebar, canvas, panels, dialogs) scrolls smoothly
+        if (canvas) {
+          let lastTouchX = null;
+          let lastTouchY = null;
+          let isScrolling = false;
+
+          canvas.addEventListener('touchstart', function (e) {
+            if (e.touches.length === 1) {
+              lastTouchX = e.touches[0].clientX;
+              lastTouchY = e.touches[0].clientY;
+              isScrolling = false;
+            } else {
+              lastTouchX = null;
+              lastTouchY = null;
+              isScrolling = false;
+            }
+          }, { passive: true });
+
+          canvas.addEventListener('touchmove', function (e) {
+            if (e.touches.length !== 1 || lastTouchX === null || lastTouchY === null) return;
+            const touch = e.touches[0];
+            const dx = lastTouchX - touch.clientX;
+            const dy = lastTouchY - touch.clientY;
+            if (!isScrolling && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            isScrolling = true;
+            lastTouchX = touch.clientX;
+            lastTouchY = touch.clientY;
+            canvas.dispatchEvent(new WheelEvent('wheel', {
+              deltaX: dx,
+              deltaY: dy,
+              deltaMode: 0,
+              clientX: touch.clientX,
+              clientY: touch.clientY,
+              bubbles: true,
+              cancelable: true
+            }));
+          }, { passive: true });
+
+          canvas.addEventListener('touchend', function () {
+            lastTouchX = null;
+            lastTouchY = null;
+            isScrolling = false;
+          }, { passive: true });
+        }
+
+        // 3. Dispatch synthetic key events into egui canvas
+        function dispatchCanvasKey(key, code, keyCode, ctrlKey) {
           if (!canvas) return;
           canvas.focus();
-          const opts = { key: key, code: code, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true };
+          const opts = {
+            key: key,
+            code: code,
+            keyCode: keyCode,
+            which: keyCode,
+            ctrlKey: Boolean(ctrlKey),
+            bubbles: true,
+            cancelable: true
+          };
           canvas.dispatchEvent(new KeyboardEvent('keydown', opts));
           canvas.dispatchEvent(new KeyboardEvent('keyup', opts));
         }
@@ -137,18 +200,21 @@
             const btn = e.target.closest('.mobile-key-btn');
             if (!btn) return;
             e.preventDefault();
-            dispatchCanvasKey(btn.dataset.key, btn.dataset.code, Number(btn.dataset.keycode));
+            e.stopPropagation();
+            dispatchCanvasKey(btn.dataset.key, btn.dataset.code, Number(btn.dataset.keycode), btn.dataset.ctrl === '1');
           });
         }
 
-        // 3. Edge-collapsible ribbon toggle
-        let compactRibbon = false;
+        // 4. Floating edge chevron toggles the floating quick-action menu
         if (ribbonToggle) {
-          ribbonToggle.addEventListener('click', function () {
-            compactRibbon = !compactRibbon;
-            ribbonToggle.textContent = compactRibbon ? '›' : '‹';
-            document.body.classList.toggle('compact-ribbon', compactRibbon);
-            window.dispatchEvent(new CustomEvent('pdfcraft:toggle-ribbon', { detail: { compact: compactRibbon } }));
+          ribbonToggle.addEventListener('pointerdown', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            menuPinnedOpen = !menuPinnedOpen;
+            ribbonToggle.textContent = menuPinnedOpen ? '›' : '‹';
+            if (navKeys) {
+              navKeys.classList.toggle('visible', menuPinnedOpen);
+            }
           });
         }
 
