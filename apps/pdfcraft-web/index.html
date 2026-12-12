@@ -4,6 +4,22 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>PdfCraft</title>
+    <script>
+      // Cap devicePixelRatio on mobile/low-RAM devices to reduce WebGL framebuffer memory & fill-rate.
+      (function () {
+        var dpr = window.devicePixelRatio || 1;
+        var lowRam = navigator.deviceMemory && navigator.deviceMemory <= 4;
+        var maxDpr = lowRam ? 1.25 : 1.5;
+        if (dpr > maxDpr) {
+          try {
+            Object.defineProperty(window, 'devicePixelRatio', {
+              get: function () { return maxDpr; },
+              configurable: true
+            });
+          } catch (_) {}
+        }
+      })();
+    </script>
     <link data-trunk rel="rust" data-wasm-opt="z" />
     <!-- Recognises text off the page's thread (crates/ui-egui/src/workflows/ocr_web.rs). -->
     <link data-trunk rel="rust" href="../pdfcraft-ocr-worker/Cargo.toml" data-type="worker" data-loader-shim data-bindgen-target="web" data-wasm-opt="3" />
